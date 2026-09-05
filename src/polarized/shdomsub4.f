@@ -270,7 +270,7 @@ C        CALL CPU_TIME(TIME1)
      .                     PHASEINTERPWT, PHASEMAX,MAXNMICRO, TAUTOL,
      .                     TIME_SOURCE, CORRECTINTERPOLATE,
      .                     TRANSCUT, SINGLESCATTER, NOSURFACE,
-     .                     SFCGRIDRAD, NANG, UNITS, WAVENO)
+     .                     SFCGRIDRAD, NANG, SKYRAD, UNITS, WAVENO)
       IF (IERR .NE. 0) RETURN
 C       CALL CPU_TIME(TIME2)
 C       TIME_RAY_TOTAL = TIME_RAY_TOTAL + TIME2-TIME1
@@ -3320,7 +3320,7 @@ C     derivatives (called once per grid point after all rays).
       INTEGER IOPP, NTAU, IT, I, IPT1, IPT2, J, L, II, IDR, IPA, KK
       INTEGER NS
       LOGICAL DONE, IPINX, IPINY, OPENBCFACE
-      INTEGER JFACE, KFACE, IC, MAXCELLSCROSS, NGRID
+      INTEGER JFACE, KFACE, IC, NGRID, MAXCELLSCROSS
       INTEGER OPPFACE(6), OLDIPTS(8), DONETHIS(8)
       INTEGER DONEFACE(8,7), ONEX(8), ONEY(8), GRIDPOINT
       REAL    OEXTINCT8(8), OSRCEXT8(NSTOKES,8)
@@ -3364,14 +3364,14 @@ C     derivatives (called once per grid point after all rays).
       REAL TIME_SOURCE(3), TIME_DIRECT_POINT, TIME_DIRECT_SURFACE
       REAL TIME_RADIANCE, TIME_SUBGRID, TIME_ALLOCATE
 
-      INTEGER, ALLOCATABLE :: PASSEDPOINTS(:,:)
-      DOUBLE PRECISION, ALLOCATABLE :: PASSEDRAD(:,:)
-      DOUBLE PRECISION, ALLOCATABLE :: PASSEDABSCELL(:)
-      DOUBLE PRECISION, ALLOCATABLE :: PASSEDTRANSMIT(:)
-      DOUBLE PRECISION, ALLOCATABLE :: PASSEDINTERP0(:,:)
-      DOUBLE PRECISION, ALLOCATABLE :: PASSEDINTERP1(:,:)
-      DOUBLE PRECISION, ALLOCATABLE :: PASSEDDELS(:)
-      INTEGER NPASSED, K, MAXBYOPT
+      INTEGER PASSEDIB(50*MAX(NX,NY,NZ)), NPASSED, K
+      REAL SUM_W1(50*MAX(NX,NY,NZ), NUMDER)
+      REAL SUM_W2(NSTOKES,50*MAX(NX,NY,NZ), NUMDER)
+      REAL ORADOUT(NSTOKES), OFC(8)
+      REAL CMIX, K0, K1, C0, C1, W1, W2(NSTOKES), EXTGRAD
+      REAL H1, H0
+      INTEGER IDX, IDX_MAP(8,8)
+
       REAL TIME1, TIME2
       LOGICAL DOSINGSCAT
 
@@ -3389,21 +3389,10 @@ C      it is now a numerical parameter.
 C      TAUTOL = 0.2
 
       EPS = 1.0E-5*(GRIDPOS(3,GRIDPTR(8,1))-GRIDPOS(3,GRIDPTR(1,1)))
-      MAXCELLSCROSS = 50*MAX(NX,NY,NZ)
-
-      MAXSUBGRIDINTS = MAX(MAXCELLSCROSS, MAXSUBGRIDINTS)
-
-
-      ALLOCATE (PASSEDPOINTS(8,MAXSUBGRIDINTS))
-      ALLOCATE (PASSEDINTERP0(8,MAXSUBGRIDINTS))
-      ALLOCATE (PASSEDINTERP1(8,MAXSUBGRIDINTS))
-      ALLOCATE (PASSEDDELS(MAXSUBGRIDINTS))
-      ALLOCATE (PASSEDRAD(NSTOKES,MAXSUBGRIDINTS))
-      ALLOCATE (PASSEDABSCELL(MAXSUBGRIDINTS))
-      ALLOCATE (PASSEDTRANSMIT(MAXSUBGRIDINTS))
+      MAXCELLSCROSS = 50*MAX(NX, NY, NZ)
 
 C     initialize counter for subgrid intervals.
-      NPASSED = 1
+      NPASSED = 0
       RADOUT = 0.0D0
 
       PI = ACOS(-1.0D0)
@@ -3576,7 +3565,6 @@ C       or Y. This is hardcoded to False now that we include the boundary
 C       points for gradient calculations.
         OUTOFDOMAIN = .FALSE.
         IF (.NOT. OUTOFDOMAIN) THEN
-          PASSEDINTERP1(:,NPASSED) = FC(:)
 C         Single scatter for EXACT_SINGLE_SCATTER contribution to gradient.
           DO N=1,8
               SINGSCAT1(:,N) = FC(N)*SINGSCAT8(:,N)
@@ -3589,7 +3577,6 @@ C         to get the total for each base grid cell.
             GRAD1(:,:,N,:) = FC(N)*GRAD8(:,:,N,:)
           ENDDO
         ELSE
-          PASSEDINTERP1(:,NPASSED) = 0.0
           GRAD1 = 0.0
         ENDIF
 C           This cell is independent pixel if IP mode or open boundary
@@ -3642,6 +3629,19 @@ C             many subgrid intervals to use
 
         SRCSINGSCAT = 0.0
 
+        DO KK = 1, 8
+          DO K = 1, 8
+            IB = INTERPPTR(K,IP)
+            IDX_MAP(K,KK) = 0
+            DO I = 1, NPASSED
+              IF (PASSEDIB(I) == IB) THEN
+                IDX_MAP(K,KK) = I
+                EXIT
+              ENDIF
+            ENDDO
+          ENDDO
+        ENDDO
+
 C           Loop over the subgrid cells
         DO IT = 1, NTAU
 
@@ -3649,13 +3649,11 @@ C           Loop over the subgrid cells
 C         save the interpolation kernel and pointers for each subgrid
 C         interval so that the radiance gradient can be calculated.
 C          CALL CPU_TIME(TIME1)
-          PASSEDDELS(NPASSED) = DELS
           IF (.NOT. OUTOFDOMAIN) THEN
-            PASSEDINTERP1(:,NPASSED) = FC(:)
+            OFC(:) = FC(:)
           ELSE
-            PASSEDINTERP1(:,NPASSED) = 0.0
+            OFC(:) = 0.0
           ENDIF
-          PASSEDPOINTS(:,NPASSED) = GRIDPTR(:,ICELL)
           S = IT*DELS
           XI = XE + S*CX
           YI = YE + S*CY
@@ -3682,7 +3680,6 @@ C            Interpolate extinction and source function along path
           IF (.NOT. OUTOFDOMAIN) THEN
 C           Compute the base grid cell interpolation factors which are
 C           used in the radiance part of the gradient.
-            PASSEDINTERP0(:,NPASSED) = FC(:)
 C           Single scatter is used for EXACT_SINGLE_SCATTER portions of gradient.
             DO N=1,8
                 SINGSCAT0(:,N) = FC(N)*SINGSCAT8(:,N)
@@ -3694,10 +3691,9 @@ C           Single scatter is used for EXACT_SINGLE_SCATTER portions of gradient
               GRAD0(:,:,N,:) = FC(N)*GRAD8(:,:,N,:)
             ENDDO
           ELSE
-            PASSEDINTERP0(:,NPASSED) = 0.0
             GRAD0 = 0.0
           ENDIF
-
+          ORADOUT(:) = RADOUT(:)
 C            Compute the subgrid radiance: integration of the source function
           EXT = 0.5*(EXT0+EXT1)
 
@@ -3738,12 +3734,46 @@ C         extinction from any of the particle species for which derivatives
 C         are calculated for.
 
 C         Store the radiance contribution for this subgrid interval.
-C         The cumulative sum needed by COMPUTE_RADIANCE_DERIVATIVE
-C         is built in a single O(N) backward pass after the ray loop.
-            PASSEDABSCELL(NPASSED) = ABSCELL
-            PASSEDTRANSMIT(NPASSED) = TRANSMIT
-            PASSEDRAD(:,NPASSED) = TRANSMIT*SRC(:)*ABSCELL
-C          CALL CPU_TIME(TIME2)
+            IF (.NOT. OUTOFDOMAIN) THEN
+              CMIX = 0.08333333333*DELS*(1.0-0.05*(EXT1-EXT0)*DELS)/EXT
+              K0 = 0.5 / EXT - CMIX * EXT1
+              K1 = 0.5 / EXT + CMIX * EXT0
+
+              DO KK = 1, 8
+                IP = GRIDPTR(KK, ICELL)
+                DO K = 1, 8
+                  IB = INTERPPTR(K, IP)
+                  IDX = IDX_MAP(K, KK)
+
+                  IF (IDX == 0) THEN
+                    NPASSED = NPASSED + 1
+                    IDX = NPASSED 
+                    PASSEDIB(IDX) = IB
+                    ! Zero the arrays for ALL derivatives simultaneously
+                    SUM_W1(IDX, 1:NUMDER) = 0.0
+                    SUM_W2(:, IDX, 1:NUMDER) = 0.0
+                  ENDIF
+                  DO IDR = 1, NUMDER
+                    EXTGRAD = DEXTM(IB, IDR) * OPTINTERPWT(K, IP)
+
+                    C1 = EXTGRAD * OFC(KK)
+                    C0 = EXTGRAD * FC(KK)
+
+                    H1 = K1 * C1
+                    H0 = K0 * C0
+
+                    W1 = (H0 / TRANSCELL + H1) * ABSCELL
+                    W2(:) = ABSCELL*(RADOUT(:)*(H0/TRANSCELL)+
+     .                                ORADOUT(:)*H1)
+
+                    SUM_W1(IDX, IDR) = SUM_W1(IDX, IDR) + W1
+                    SUM_W2(:, IDX, IDR) = SUM_W2(:, IDX, IDR) + W2
+                  ENDDO
+                ENDDO
+              ENDDO
+            ENDIF
+
+C            CALL CPU_TIME(TIME2)
 C          TIME_SUBGRID = TIME_SUBGRID + TIME2-TIME1
 
 C          CALL CPU_TIME(TIME1)
@@ -3762,35 +3792,13 @@ C          CALL CPU_TIME(TIME1)
      .              TRANSMIT*CONTRIB*ABSCELL
                   ENDDO
                 ENDDO
-C                IF (EXACT_SINGLE_SCATTER .AND. (SRCTYPE .EQ. 'S'
-C     .            .OR. SRCTYPE .EQ. 'B')) THEN
-CC             Add gradient component due to the direct solar beam.
-CC             Sensitivity of single scattered radiation to
-CC             extinction along the path between the gridpoint and the sun.
-C                  CALL COMPUTE_DIRECT_BEAM_DERIV(DPATH(:,IP),
-C     .            DPTR(:,IP),
-C     .            NUMDER, DEXTM, TRANSMIT,
-C     .            ABSCELL, SRCSINGSCAT, NSTOKES,
-C     .            MAXPG,RAYGRAD, LONGEST_PATH_PTS)
-C
-C                ENDIF
+
               ENDDO
             ENDIF
 C          CALL CPU_TIME(TIME2)
 C          TIME_DIRECT_POINT= TIME_DIRECT_POINT +
 C     .      TIME2 - TIME1
 
-            NPASSED = NPASSED + 1
-            IF (NPASSED .GT. MAXSUBGRIDINTS) THEN
-              IERR = 1
-              WRITE(ERRMSG, *) "ADJOINT_INTEGRATE_1RAY: The maximum ",
-     .        "number of ",
-     .        " subgrid intervals for calculation of the",
-     .        " radiance along the",
-     .        " ray path has been exceeded.", "NPASSED=", NPASSED,
-     .        "MAXSUBGRIDINTS=", MAXSUBGRIDINTS
-              RETURN
-            ENDIF
 
           ELSE
             ABSCELL = 0.0
@@ -3875,8 +3883,6 @@ C        may compromise physical accuracy.
         IF ((TRANSMIT .LT. TRANSCUT)) THEN
           VALIDRAD = .TRUE.
 C         No boundary radiance; initialise the sentinel entry.
-          PASSEDRAD(:,NPASSED) = 0.0D0
-          PASSEDTRANSMIT(NPASSED) = 1.0D0
 
         ELSE IF (INEXTCELL .EQ. 0 .AND. IFACE .GE. 5) THEN
           VALIDRAD = .TRUE.
@@ -3895,13 +3901,9 @@ C          CALL CPU_TIME(TIME1)
      .                      TRANSMIT, SFCSRCGRAD_RAY,
      .                      DELXSFC,DELYSFC,DTEMP,TEMP)
           RADOUT(:) = RADOUT(:) + TRANSMIT*RADBND(:)
-C         These values aren't actually used. set to -1.0 for
-C         debugging purposes.
-          PASSEDTRANSMIT(NPASSED) = TRANSMIT
-          PASSEDABSCELL(NPASSED) = -1.0
-C         Store boundary radiance contribution in the last entry.
-C         The backward cumsum after the ray loop will propagate it.
-          PASSEDRAD(:,NPASSED) = TRANSMIT*RADBND(:)
+
+
+
 C         Calculate the sensitivity of the surface reflection to
 C         extinction along the path between the surface and the sun.
 C         This does not include sensitivity of surface reflection to
@@ -3930,6 +3932,18 @@ C     .      TIME2 - TIME1
         ZE = ZN
       ENDDO
       SIDE = IFACE
+
+      DO IDR = 1, NUMDER
+        DO I = 1, NPASSED
+          IB = PASSEDIB(I)
+          DO NS=1,NSTOKES
+            GRADOUT(IB,IDR,1) = GRADOUT(IB,IDR,1) +
+     .       ADJ_WEIGHT(NS)*(
+     .       SUM_W2(NS, I, IDR) - RADOUT(NS)*SUM_W1(I, IDR))
+          ENDDO
+        ENDDO
+      ENDDO 
+
       IF (SRCTYPE .NE. 'T' .AND. DELTAM) THEN
         IF (NUMPHASE .GT. 0) THEN
           DEALLOCATE (SINGSCAT, DSINGSCAT)
@@ -3937,32 +3951,11 @@ C     .      TIME2 - TIME1
           DEALLOCATE (SUNDIRLEG)
         ENDIF
       ENDIF
-C     Build the cumulative future-radiance array via backward sum.
-C     After this loop PASSEDRAD(:,k) = (1/T_k) * sum_{n=k}^{N} F_n
-C     where F_n = T_n * S_n * A_n, matching the original semantics.
-      DO KK = NPASSED-1, 1, -1
-        PASSEDRAD(:,KK) = PASSEDRAD(:,KK) + PASSEDRAD(:,KK+1)
-      ENDDO
-      DO KK = 1, NPASSED
-        PASSEDRAD(:,KK) = PASSEDRAD(:,KK) / PASSEDTRANSMIT(KK)
-      ENDDO
 
-C     Add in the gradient components due to the radiance that is now
-C     fully calculated using the saved properties from each
-C     subgrid integration interval.
-      CALL COMPUTE_RADIANCE_DERIVATIVE_ADJOINT(NUMDER,
-     .  PASSEDDELS, PASSEDPOINTS, PASSEDINTERP0,
-     .  PASSEDINTERP1, TOTAL_EXT, PASSEDRAD, ADJ_WEIGHT,
-     .  GRADOUT, NGRAD,
-     .  PASSEDTRANSMIT, PASSEDABSCELL, NPTS, OPTINTERPWT,
-     .  INTERPPTR, MAXPG, NSTOKES, NPASSED, DELTAM,
-     .  MAXSUBGRIDINTS, DEXTM, IERR, ERRMSG)
       IF (IERR .NE. 0) RETURN
 C      CALL CPU_TIME(TIME2)
 C      TIME_RADIANCE = TIME_RADIANCE + TIME2 - TIME1
-      DEALLOCATE (PASSEDPOINTS, PASSEDRAD,PASSEDINTERP0,
-     .            PASSEDINTERP1, PASSEDDELS, PASSEDABSCELL,
-     .            PASSEDTRANSMIT)
+
       RETURN
       END
 
