@@ -26,7 +26,7 @@ C    and update gradient.py and uncertainties.py to accept the new gradient flag
       CHARACTER*2 COSTFUNC
 Cf2py intent(in) :: COSTFUNC
       INTEGER MAXPG, NUMDER, NSTOKES, NGRAD, NCOST
-      INTEGER NUNCERTAINTIY
+      INTEGER NUNCERTAINTY
       DOUBLE PRECISION COST(NCOST)
       DOUBLE PRECISION GRADOUT(MAXPG,NUMDER,NGRAD)
 Cf2py intent(in,out) :: COST, GRADOUT
@@ -35,7 +35,7 @@ Cf2py intent(in) :: RAYGRAD_PIXEL
       DOUBLE PRECISION STOKESOUT(NSTOKES), MEASUREMENT(NSTOKES)
 Cf2py intent(in) :: STOKESOUT, MEASUREMENT
       DOUBLE PRECISION UNCERTAINTIES(NUNCERTAINTY,NUNCERTAINTY)
-Cf2py intetn(in) :: UNCERTAINTIES
+Cf2py intent(in) :: UNCERTAINTIES
       INTEGER IERR
       CHARACTER ERRMSG*600
 Cf2py intent(out) :: IERR, ERRMSG
@@ -572,8 +572,8 @@ C     incompatible with the adjoint accumulation approach.
             CALL COMPUTE_TOP_RADIANCES (SRCTYPE, SKYRAD,WAVENO,WAVELEN,
      .                              UNITS, NTOPPTS, NSTOKES, BCRAD(1,1),
      .                              NPHI0MAX, NMU, 1, 1,
-     .                              MU2, PHI2, MU, PHI, NPHI0,
-     .                              1)
+     .                              REAL(MU2), REAL(PHI2), MU, PHI,
+     .                              NPHI0,1)
           ELSE
             DO ITOP=1,NTOPPTS
               BCRAD(:,ITOP) = 0.0
@@ -663,8 +663,8 @@ C     --- Phase 1: Forward radiance pass ---
             CALL COMPUTE_TOP_RADIANCES (SRCTYPE, SKYRAD,WAVENO,WAVELEN,
      .                              UNITS, NTOPPTS, NSTOKES, BCRAD(1,1),
      .                              NPHI0MAX, NMU, 1, 1,
-     .                              MU2, PHI2, MU, PHI, NPHI0,
-     .                              1)
+     .                              REAL(MU2), REAL(PHI2), MU, PHI,
+     .                              NPHI0,1)
           ELSE
             DO ITOP=1,NTOPPTS
               BCRAD(:,ITOP) = 0.0
@@ -740,8 +740,8 @@ C     --- Phase 3: Adjoint derivative pass ---
             CALL COMPUTE_TOP_RADIANCES (SRCTYPE, SKYRAD,WAVENO,WAVELEN,
      .                              UNITS, NTOPPTS, NSTOKES, BCRAD(1,1),
      .                              NPHI0MAX, NMU, 1, 1,
-     .                              MU2, PHI2, MU, PHI, NPHI0,
-     .                              1)
+     .                              REAL(MU2), REAL(PHI2), MU, PHI,
+     .                              NPHI0,1)
           ELSE
             DO ITOP=1,NTOPPTS
               BCRAD(:,ITOP) = 0.0
@@ -3630,15 +3630,26 @@ C             many subgrid intervals to use
         SRCSINGSCAT = 0.0
 
         DO KK = 1, 8
+          IP = GRIDPTR(KK, ICELL)
           DO K = 1, 8
             IB = INTERPPTR(K,IP)
-            IDX_MAP(K,KK) = 0
+            IDX = 0
             DO I = 1, NPASSED
               IF (PASSEDIB(I) == IB) THEN
-                IDX_MAP(K,KK) = I
+                IDX = I
                 EXIT
               ENDIF
             ENDDO
+
+            IF (IDX == 0) THEN
+              NPASSED = NPASSED + 1
+              IDX = NPASSED
+              PASSEDIB(IDX) = IB
+              SUM_W1(IDX, 1:NUMDER) = 0.0
+              SUM_W2(:,IDX, 1:NUMDER) = 0.0
+            ENDIF
+            IDX_MAP(K,KK) = IDX
+
           ENDDO
         ENDDO
 
@@ -3744,15 +3755,6 @@ C         Store the radiance contribution for this subgrid interval.
                 DO K = 1, 8
                   IB = INTERPPTR(K, IP)
                   IDX = IDX_MAP(K, KK)
-
-                  IF (IDX == 0) THEN
-                    NPASSED = NPASSED + 1
-                    IDX = NPASSED 
-                    PASSEDIB(IDX) = IB
-                    ! Zero the arrays for ALL derivatives simultaneously
-                    SUM_W1(IDX, 1:NUMDER) = 0.0
-                    SUM_W2(:, IDX, 1:NUMDER) = 0.0
-                  ENDIF
                   DO IDR = 1, NUMDER
                     EXTGRAD = DEXTM(IB, IDR) * OPTINTERPWT(K, IP)
 
