@@ -104,7 +104,7 @@ def run_benchmark(resolution, n_jobs, method="single_sweep"):
     # ---- Setup (untimed): build solvers, sensors, solve RTE, get measurements ----
     solvers, Sensordict, cloud_poly_tables, _, rte_grid = cloud_solar(
         mie_mono_table,
-        ext=0.1,
+        ext=100.0,
         veff=0.1,
         reff=10.0,
         ssalb=1.0,

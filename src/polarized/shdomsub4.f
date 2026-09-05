@@ -3629,29 +3629,29 @@ C             many subgrid intervals to use
 
         SRCSINGSCAT = 0.0
 
-        DO KK = 1, 8
-          IP = GRIDPTR(KK, ICELL)
-          DO K = 1, 8
-            IB = INTERPPTR(K,IP)
-            IDX = 0
-            DO I = 1, NPASSED
-              IF (PASSEDIB(I) == IB) THEN
-                IDX = I
-                EXIT
-              ENDIF
-            ENDDO
+        ! DO KK = 1, 8
+        !   IP = GRIDPTR(KK, ICELL)
+        !   DO K = 1, 8
+        !     IB = INTERPPTR(K,IP)
+        !     IDX = 0
+        !     DO I = 1, NPASSED
+        !       IF (PASSEDIB(I) == IB) THEN
+        !         IDX = I
+        !         EXIT
+        !       ENDIF
+        !     ENDDO
 
-            IF (IDX == 0) THEN
-              NPASSED = NPASSED + 1
-              IDX = NPASSED
-              PASSEDIB(IDX) = IB
-              SUM_W1(IDX, 1:NUMDER) = 0.0
-              SUM_W2(:,IDX, 1:NUMDER) = 0.0
-            ENDIF
-            IDX_MAP(K,KK) = IDX
+        !     IF (IDX == 0) THEN
+        !       NPASSED = NPASSED + 1
+        !       IDX = NPASSED
+        !       PASSEDIB(IDX) = IB
+        !       SUM_W1(IDX, 1:NUMDER) = 0.0
+        !       SUM_W2(:,IDX, 1:NUMDER) = 0.0
+        !     ENDIF
+        !     IDX_MAP(K,KK) = IDX
 
-          ENDDO
-        ENDDO
+        !   ENDDO
+        ! ENDDO
 
 C           Loop over the subgrid cells
         DO IT = 1, NTAU
@@ -3754,7 +3754,20 @@ C         Store the radiance contribution for this subgrid interval.
                 IP = GRIDPTR(KK, ICELL)
                 DO K = 1, 8
                   IB = INTERPPTR(K, IP)
-                  IDX = IDX_MAP(K, KK)
+                  IDX = 0
+                  DO I = 1, NPASSED
+                    IF (PASSEDIB(I) == IB) THEN
+                      IDX = I
+                      EXIT
+                    ENDIF
+                  ENDDO
+                  IF (IDX == 0) THEN
+                    NPASSED = NPASSED + 1
+                    IDX = NPASSED
+                    PASSEDIB(IDX) = IB
+                    SUM_W1(IDX,1:NUMDER) = 0.0
+                    SUM_W2(:, IDX, 1:NUMDER) = 0.0
+                  ENDIF
                   DO IDR = 1, NUMDER
                     EXTGRAD = DEXTM(IB, IDR) * OPTINTERPWT(K, IP)
 
