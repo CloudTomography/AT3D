@@ -1430,7 +1430,7 @@ class RTE:
             if self._pa.nlegp + 1 > legendre_table.sizes['legendre_index']:
                 legendre_table = legendre_table.pad(
                     {'legendre_index':
-                    (0, 1 + self._nleg - legendre_table.sizes['legendre_index'])
+                    (0, 1 + self._pa.nlegp - legendre_table.sizes['legendre_index'])
                     }, constant_values=0.0
                 )
             self._dnumphase = legendre_table.sizes['table_index']
