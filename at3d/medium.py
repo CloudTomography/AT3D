@@ -1771,7 +1771,7 @@ class StateGenerator:
         self._names = names
 
         for scatterer_name, unknown_scatterer in self._unknown_scatterers.items():
-            if isinstance(unknown_scatterer.grid_to_optical_properties, at3d.medium.GridToOpticalProperties):
+            if type(unknown_scatterer.grid_to_optical_properties) is at3d.medium.GridToOpticalProperties:
                 if len(self._sources) != 1:
                     raise ValueError(
                     "Optical property unknowns are not supported for multi-spectral data. "
