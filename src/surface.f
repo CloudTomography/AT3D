@@ -428,9 +428,10 @@ C       M:  RossThickLiSpare-R Surface BRDF kernel.
 C     THIS IS WHERE YOU SHOULD ADD CALLS TO LINEARIZATIONS OF THE
 C     DIFFERENT SURFACES IF THEY ARE AVAILABLE.
       ELSE
-        PRINT *, 'SURFACE BRDF derivatives are not yet',
-     .    ' supported for surface type', SFCTYPE
-        STOP
+    !     PRINT *, 'SURFACE BRDF derivatives are not yet',
+    !  .    ' supported for surface type', SFCTYPE
+        REFLECTGRAD(:,:,:) = 0.0
+C        STOP
       ENDIF
 
 
