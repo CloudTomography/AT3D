@@ -184,9 +184,8 @@ def gaussian(npixels, degree):
     position_perturbations = np.repeat(out_mu[np.newaxis, :], npixels, axis=0)
     weights = np.repeat(out_mu_weights[np.newaxis, :], npixels, axis=0)/np.sum(out_mu_weights)
     return position_perturbations, weights
-
 def orthographic_projection(wavelength, bounding_box, x_resolution, y_resolution, azimuth, zenith,
-                            altitude='TOA', stokes='I', sub_pixel_ray_args={'method': None}):
+                            gfov=None, altitude='TOA', stokes='I', sub_pixel_ray_args={'method': None}):
     """
     Generates a sensor dataset which views a bounding box with an orthographic projection at
     a given orientation and resolution.
@@ -207,18 +206,22 @@ def orthographic_projection(wavelength, bounding_box, x_resolution, y_resolution
         A grid object which contains 'x', 'y', 'z' coordinates whose maximum and minimum
         will set the span of the domain that is observed by the sensor.
     x_resolution : float
-        Pixel resolution [km] in x axis (North)
-    y_resolution: float
-        Pixel resolution [km] in y axis (East)
-    azimuth: float
-        Azimuth angle [deg] of the measurements (direction of photons)
-    zenith: float
-        Zenith angle [deg] of the measurements (direction of photons)
-    altitude: float or 'TOA' (default)
+        Pixel sampling resolution [km] in x axis (North) (ground sampling distance).
+    y_resolution : float
+        Pixel sampling resolution [km] in y axis (East) (ground sampling distance).
+    azimuth : float
+        Azimuth angle [deg] of the measurements (direction of photons).
+    zenith : float
+        Zenith angle [deg] of the measurements (direction of photons).
+    gfov : float or tuple of float, optional
+        Ground Field of View [km] for sub-pixel ray generation. Can be a scalar 
+        (applied to both x and y axes) or a 2-tuple (gfov_x, gfov_y). If None, GFOV 
+        defaults to the pixel resolution (x_resolution, y_resolution).
+    altitude : float or 'TOA' (default)
        1. 'TOA': Top of the atmosphere.
-       2. float: Altitude of the  measurements.
-    stokes: list or string
-       list or string of stokes components to observe ['I', 'Q', 'U', 'V']
+       2. float: Altitude of the measurements.
+    stokes : list or string
+       list or string of stokes components to observe ['I', 'Q', 'U', 'V'].
     sub_pixel_ray_args : dict
         dictionary defining the method for generating sub-pixel rays. The callable
         which generates the position_perturbations and weights (e.g. at3d.sensor.gaussian)
@@ -255,6 +258,18 @@ def orthographic_projection(wavelength, bounding_box, x_resolution, y_resolution
 
     altitude = zmax if altitude == 'TOA' else altitude
 
+    # Resolve independent GFOV for x and y axes
+    if gfov is None:
+        gfov_x = x_resolution
+        gfov_y = y_resolution
+    elif isinstance(gfov, (tuple, list)):
+        if len(gfov) != 2:
+            raise ValueError("gfov tuple/list must have exactly 2 elements (gfov_x, gfov_y)")
+        gfov_x, gfov_y = gfov
+    else:
+        gfov_x = float(gfov)
+        gfov_y = float(gfov)
+
     # Project the bounding box onto the image plane
     alpha = np.sqrt(1 - mu ** 2) * np.cos(phi) / mu
     beta = np.sqrt(1 - mu ** 2) * np.sin(phi) / mu
@@ -268,7 +283,7 @@ def orthographic_projection(wavelength, bounding_box, x_resolution, y_resolution
                                                                 [zmin, zmax]))).T
     projected_bounding_box = _homography_projection(projection_matrix, bounding_box_8point_array)
 
-    # Use projected bounding box to define image sampling
+    # Use projected bounding box to define image sampling grid (ground sampling distance)
     x_s, y_s = projected_bounding_box[:2, :].min(axis=1)
     x_e, y_e = projected_bounding_box[:2, :].max(axis=1)
 
@@ -293,26 +308,28 @@ def orthographic_projection(wavelength, bounding_box, x_resolution, y_resolution
         'altitude': altitude,
         'x_resolution': x_resolution,
         'y_resolution': y_resolution,
+        'gfov_x': gfov_x,
+        'gfov_y': gfov_y,
         'projection_azimuth': azimuth,
         'projection_zenith': zenith
     }
+    
     if sub_pixel_ray_args['method'] is not None:
-
-        #generate the weights and perturbations to the pixel positions in the image plane.
+        # Generate weights and position perturbations in the image plane
         sub_pixel_ray_method, subpixel_ray_kwargs_x, subpixel_ray_kwargs_y = \
             _parse_sub_pixel_ray_args(sub_pixel_ray_args)
         position_perturbations_x, weights_x = sub_pixel_ray_method(x.size, **subpixel_ray_kwargs_x)
         position_perturbations_y, weights_y = sub_pixel_ray_method(y.size, **subpixel_ray_kwargs_y)
 
-        #merge the two dimensions
-        perturbations_x = np.repeat(position_perturbations_x[..., np.newaxis]*x_resolution/2.0,
+        # Merge dimensions using independent GFOV scaling instead of resolution spacing
+        perturbations_x = np.repeat(position_perturbations_x[..., np.newaxis] * gfov_x / 2.0,
                                     position_perturbations_y.shape[-1], axis=-1)
-        perturbations_y = np.repeat(position_perturbations_y[..., np.newaxis, :]*y_resolution/2.0,
+        perturbations_y = np.repeat(position_perturbations_y[..., np.newaxis, :] * gfov_y / 2.0,
                                     position_perturbations_x.shape[-1], axis=-2)
         big_weightx = np.repeat(weights_x[..., np.newaxis], weights_y.shape[-1], axis=-1)
         big_weighty = np.repeat(weights_y[..., np.newaxis, :], weights_x.shape[-1], axis=-2)
 
-        #apply perturbations to original image plane coordinates.
+        # Apply perturbations relative to pixel center coordinates
         x_ray = (x.ravel()[:, np.newaxis, np.newaxis] + perturbations_x).ravel()
         y_ray = (y.ravel()[:, np.newaxis, np.newaxis] + perturbations_y).ravel()
         z_ray = np.repeat(np.repeat(z.ravel()[:, np.newaxis, np.newaxis],
@@ -324,11 +341,12 @@ def orthographic_projection(wavelength, bounding_box, x_resolution, y_resolution
         phi_ray = np.repeat(np.repeat(phi.ravel()[:, np.newaxis, np.newaxis],
                                       perturbations_x.shape[-2], axis=-2),
                             perturbations_y.shape[-1], axis=-1).ravel()
-        #make the pixel indices and ray weights.
+        
         pixel_index = np.repeat(np.repeat(range(len(sensor.cam_mu.data)),
                                           weights_x.shape[-1]), weights_y.shape[-1])
-        ray_weight = (big_weightx*big_weighty).ravel()
-        #update ray variables to sensor dataset.
+        ray_weight = (big_weightx * big_weighty).ravel()
+
+        # Update ray variables in the sensor dataset
         sensor['ray_mu'] = ('nrays', mu_ray)
         sensor['ray_phi'] = ('nrays', phi_ray)
         sensor['ray_x'] = ('nrays', x_ray)
@@ -337,13 +355,13 @@ def orthographic_projection(wavelength, bounding_box, x_resolution, y_resolution
         sensor['pixel_index'] = ('nrays', pixel_index)
         sensor['ray_weight'] = ('nrays', ray_weight)
         sensor['use_subpixel_rays'] = True
+        
         sub_pixel_ray_args['method'] = sub_pixel_ray_args['method'].__name__
         for attribute in sub_pixel_ray_args:
             sensor.attrs['sub_pixel_ray_args_{}'.format(attribute)] = sub_pixel_ray_args[attribute]
-
     else:
-        #duplicate ray variables to sensor dataset.
         sensor = _add_null_subpixel_rays(sensor)
+        
     return sensor
 
 def _homography_projection(projection_matrix, point_array):
